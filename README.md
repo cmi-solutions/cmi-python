@@ -404,6 +404,21 @@ mypy                         # strict
 `tests/fixtures/php_parity.json` holds hashes computed by CMI's reference PHP scripts (the same vectors as
 cmi-node): never edit them by hand.
 
+### Releasing
+
+`.github/workflows/publish.yml` publishes on PyPI with
+[Trusted Publishing](https://docs.pypi.org/trusted-publishers/) (no token stored in the repository).
+
+1. One-time: on pypi.org (and test.pypi.org), *Account → Publishing → Add a pending publisher*: project
+   `cmi-python`, owner `cmi-solutions`, repository `cmi-python`, workflow `publish.yml`, environment `pypi`
+   (`testpypi` on TestPyPI).
+2. Optional dry run: *Actions → Publish to PyPI → Run workflow* publishes the current version on TestPyPI.
+3. Set the version in `pyproject.toml` and `src/cmi/__init__.py`, add it to `CHANGELOG.md`, then tag and push:
+   `git tag v1.0.0 && git push origin v1.0.0`. The workflow checks that the tag matches the version, runs the
+   lint, type check and tests, builds, and publishes.
+
+PyPI never accepts the same version twice: bump the version for every new upload, TestPyPI included.
+
 ## License
 
 [MIT](./LICENSE)

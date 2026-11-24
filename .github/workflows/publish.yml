@@ -1,0 +1,116 @@
+name: Publish to PyPI
+
+# Pushing a version tag (v1.0.0, v1.2.3...) publishes that version on PyPI.
+# "Run workflow" (manual) publishes the current version on TestPyPI, for a dry run.
+#
+# No PyPI token is stored here: PyPI trusts this workflow through "Trusted Publishing"
+# (OpenID Connect). One-time setup on pypi.org (and test.pypi.org for the dry run):
+#   Account > Publishing > Add a pending publisher
+#   PyPI project: cmi-python | Owner: cmi-solutions | Repository: cmi-python
+#   Workflow: publish.yml    | Environment: pypi (testpypi on TestPyPI)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Check and build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.13"
+
+      - name: Verify tag matches the pyproject.toml version
+        if: github.ref_type == 'tag'
+        run: |
+          PKG_VERSION=$(python -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])")
+          INIT_VERSION=$(python -c "import re; print(re.search(r'__version__ = \"(.+)\"', open('src/cmi/__init__.py').read())[1])")
+          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          if [ "$PKG_VERSION" != "$TAG_VERSION" ] || [ "$INIT_VERSION" != "$TAG_VERSION" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match pyproject.toml ($PKG_VERSION) and cmi.__version__ ($INIT_VERSION)"
+            exit 1
+          fi
+          echo "Tag $GITHUB_REF_NAME matches version $PKG_VERSION"
+
+      - name: Install tools
+        run: pip install -e . pytest ruff mypy django flask fastapi httpx build twine
+
+      - name: Lint
+        run: ruff check src tests && ruff format --check src tests
+
+      - name: Type check
+        run: mypy
+
+      - name: Run tests
+        run: python -X dev -m pytest
+
+      - name: Build
+        run: python -m build
+
+      - name: Check the package
+        run: |
+          twine check --strict dist/*
+          # The wheel must hold the cmi package only: no tests, no local files.
+          python - <<'EOF'
+          import glob, sys, zipfile
+          [wheel] = glob.glob("dist/*.whl")
+          names = zipfile.ZipFile(wheel).namelist()
+          stray = [n for n in names if not n.startswith(("cmi/", "cmi_python-"))]
+          if stray:
+              sys.exit(f"Unexpected files in the wheel: {stray}")
+          print(f"{wheel}: {len(names)} files, cmi package only")
+          EOF
+
+      - name: Keep the built files
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  pypi:
+    name: Publish on PyPI
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/cmi-python/
+    permissions:
+      id-token: write # Trusted Publishing, and the PEP 740 attestations of the files
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+
+  testpypi:
+    name: Publish on TestPyPI (dry run)
+    if: github.event_name == 'workflow_dispatch'
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: testpypi
+      url: https://test.pypi.org/project/cmi-python/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          repository-url: https://test.pypi.org/legacy/
